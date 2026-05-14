@@ -1,0 +1,12 @@
+.venv
+.DS_Store
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+*.log
+
+# Datasets
+Raw Audio/
+MobiFall_Dataset_v2.0/
+Enhanced audio of accident and crime detection

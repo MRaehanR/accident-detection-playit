@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multimodal Deteksi Kecelakaan</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://unpkg.com/meyda/dist/web/meyda.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 20px auto;
+            text-align: center;
+            background-color: #f8f9fa;
+        }
+        h1 { color: #343a40; margin-bottom: 5px; }
+        h3 { color: #6c757d; margin-top: 0; }
+        
+        .container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            justify-content: center;
+            margin-top: 20px;
+        }
+        .card {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            flex: 1 1 300px;
+            min-width: 300px;
+        }
+        
+        button {
+            padding: 10px 20px;
+            font-size: 15px;
+            margin: 5px;
+            cursor: pointer;
+            border: none;
+            border-radius: 6px;
+            color: white;
+            font-weight: bold;
+            transition: opacity 0.2s;
+        }
+        button:disabled {
+            background-color: #ced4da !important;
+            cursor: not-allowed;
+            color: #6c757d;
+        }
+        .btn-green { background-color: #28a745; }
+        .btn-red { background-color: #dc3545; }
+        .btn-blue { background-color: #0d6efd; }
+        
+        .status {
+            margin-top: 15px;
+            font-weight: 600;
+            color: #495057;
+            padding: 10px;
+            background: #e9ecef;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .results {
+            margin-top: 15px;
+            text-align: left;
+            border-top: 2px solid #dee2e6;
+            padding-top: 15px;
+        }
+        .top-prediction {
+            color: #d63384;
+            font-size: 20px;
+            font-weight: bold;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        .class-prob {
+            display: flex;
+            justify-content: space-between;
+            margin: 5px 0;
+            padding: 6px 10px;
+            background: #f1f3f5;
+            border-radius: 4px;
+        }
+        
+        /* Overlay Darurat */
+        .overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(220, 53, 69, 0.95);
+            color: white;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease-in-out;
+        }
+        .overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .overlay h1 { color: white; font-size: 48px; margin-bottom: 10px; text-align: center; }
+        .overlay p { font-size: 24px; margin-top: 0; text-align: center; }
+        .countdown {
+            font-size: 80px;
+            font-weight: bold;
+            margin: 20px 0;
+            text-shadow: 0 4px 10px rgba(0,0,0,0.3);
+        }
+        .btn-cancel {
+            background: white; color: #dc3545;
+            font-size: 24px; padding: 15px 40px;
+            border-radius: 50px; font-weight: bold;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            cursor: pointer;
+            border: none;
+            transition: transform 0.2s;
+        }
+        .btn-cancel:hover {
+            transform: scale(1.05);
+        }
+
+        
+        /* Animasi 3D Phone */
+        .phone-container {
+            perspective: 800px;
+            width: 100px;
+            height: 180px;
+            margin: 20px auto 30px auto;
+            position: relative;
+        }
+        .phone {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #434343, #000000);
+            border-radius: 16px;
+            position: absolute;
+            transform-style: preserve-3d;
+            transition: transform 0.1s cubic-bezier(0.25, 0.8, 0.25, 1);
+            border: 3px solid #6c757d;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+            transform: rotateX(0deg) rotateY(0deg);
+        }
+        .phone .screen {
+            position: absolute;
+            top: 12px;
+            left: 6px;
+            right: 6px;
+            bottom: 22px;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            border-radius: 6px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 11px;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        .phone .screen::after {
+            content: '';
+            position: absolute;
+            top: -50%; left: -50%; width: 200%; height: 200%;
+            background: linear-gradient(to bottom right, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0) 40%, rgba(0,0,0,0) 100%);
+            pointer-events: none;
+        }
+        .phone .home-btn {
+            position: absolute;
+            bottom: 5px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 12px;
+            height: 12px;
+            background-color: #6c757d;
+            border-radius: 50%;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🚨 Multimodal Deteksi Sistem</h1>
+    <h3>Audio (Suara) & Sensor Fisik (HP Jatuh)</h3>
+    <div class="status" id="globalStatus" style="font-size: 18px; padding: 15px; border: 2px solid transparent;">Status Fusion: <strong>Aman</strong></div>
+
+    <!-- EMERGENCY OVERLAY -->
+    <div id="emergencyOverlay" class="overlay">
+        <h1>⚠️ PERINGATAN DARURAT ⚠️</h1>
+        <p>Mendeteksi Kemungkinan Kecelakaan Kerja!</p>
+        <div class="countdown" id="countdownDisplay">15</div>
+        <p>Mengirim peringatan ke Admin dalam hitungan mundur...</p>
+        <button id="cancelEmergencyBtn" class="btn-cancel">Batalkan (Aman)</button>
+    </div>
+
+    <div class="container">
+        <!-- AUDIO CARD -->
+        <div class="card">
+            <h2>🎙 Audio Model</h2>
+            <p style="font-size: 14px; color:#6c757d">Mendeteksi dari Mic Laptop/HP</p>
+            <button id="startAudioBtn" class="btn-green" disabled>Start Mic</button>
+            <button id="stopAudioBtn" class="btn-red" disabled>Stop Mic</button>
+            
+            <div id="audioStatus" class="status">Menunggu...</div>
+            <div id="audioResults" class="results"></div>
+        </div>
+
+        <!-- SENSOR CARD -->
+        <div class="card">
+            <h2>📱 Sensor Model</h2>
+            <p style="font-size: 14px; color:#6c757d">Mendeteksi Accelerometer & Gyro</p>
+
+            <!-- Animasi HP -->
+            <div class="phone-container">
+                <div class="phone" id="phone3d">
+                    <div class="screen">
+                        <span id="xVal">X: 0.0</span>
+                        <span id="yVal">Y: 0.0</span>
+                        <span id="zVal">Z: 0.0</span>
+                    </div>
+                    <div class="home-btn"></div>
+                </div>
+            </div>
+
+            <button id="startSensorBtn" class="btn-green" disabled>Monitor Sensor Nyata</button>
+            <br>
+            <button id="simFallBtn" class="btn-blue" disabled>Simulasi: HP Terjatuh</button>
+            <button id="simNormalBtn" class="btn-blue" disabled>Simulasi: Normal</button>
+            
+            <div id="sensorStatus" class="status">Menunggu...</div>
+            <div id="sensorResults" class="results"></div>
+        </div>
+    </div>
+
+    <script>
+        let audioModel, audioClasses;
+        let sensorModel, sensorClasses, sensorScaler;
+        
+        let audioContext;
+        let meydaAnalyzer;
+        let mediaStream;
+        let mfccFrames = [];
+        const TARGET_AUDIO_FRAMES = 108; 
+
+        let sensorQueue = [];
+        const TARGET_SENSOR_FRAMES = 128; 
+        let isRealSensorActive = false;
+
+        // --- Variabel Fusion Logic ---
+        let lastAudioAlertTime = 0;
+        let lastSensorAlertTime = 0;
+        let currentStatus = "AMAN"; 
+        let emergencyTimer = null;
+        let countdownValue = 15;
+        let wsMock = null;
+        const emergencyAudioClasses = ['car_crash', 'scream', 'tolong', 'gun_shot', 'jambret', 'maling', 'rampok'];
+
+        const globalStatus = document.getElementById('globalStatus');
+        const startAudioBtn = document.getElementById('startAudioBtn');
+        const stopAudioBtn = document.getElementById('stopAudioBtn');
+        const audioStatus = document.getElementById('audioStatus');
+        const audioResultsDiv = document.getElementById('audioResults');
+
+        const startSensorBtn = document.getElementById('startSensorBtn');
+        const simFallBtn = document.getElementById('simFallBtn');
+        const simNormalBtn = document.getElementById('simNormalBtn');
+        const sensorStatus = document.getElementById('sensorStatus');
+        const sensorResultsDiv = document.getElementById('sensorResults');
+
+        async function loadModels() {
+            try {
+                audioModel = await tf.loadLayersModel('./tfjs_model_output/model.json');
+                const audioClsRes = await fetch('./model_kecelakaan.classes.json');
+                audioClasses = await audioClsRes.json();
+
+                sensorModel = await tf.loadLayersModel('./tfjs_model_sensor/model.json');
+                const sensorClsRes = await fetch('./model_sensor.classes.json');
+                sensorClasses = await sensorClsRes.json();
+                
+                const sensorScalerRes = await fetch('./model_sensor.scaler.json');
+                const rawScaler = await sensorScalerRes.json();
+                sensorScaler = {
+                    mean: tf.tensor1d(rawScaler.mean),
+                    std: tf.tensor1d(rawScaler.std)
+                };
+
+                globalStatus.innerText = "Semua Model Siap Digunakan!";
+                globalStatus.style.backgroundColor = "#d4edda";
+                globalStatus.style.color = "#155724";
+
+                startAudioBtn.disabled = false;
+                startSensorBtn.disabled = false;
+                simFallBtn.disabled = false;
+                simNormalBtn.disabled = false;
+
+            } catch (err) {
+                console.error(err);
+                globalStatus.innerText = `Error memuat model: ${err.message}`;
+                globalStatus.style.backgroundColor = "#f8d7da";
+                globalStatus.style.color = "#721c24";
+            }
+        }
+
+        async function startAudio() {
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 22050 });
+                const source = audioContext.createMediaStreamSource(mediaStream);
+
+                meydaAnalyzer = Meyda.createMeydaAnalyzer({
+                    audioContext: audioContext,
+                    source: source,
+                    bufferSize: 512,
+                    featureExtractors: ['mfcc'],
+                    numberOfMFCCCoefficients: 40,
+                    callback: (features) => {
+                        if (features && features.mfcc) {
+                            mfccFrames.push(features.mfcc);
+                            if (mfccFrames.length === TARGET_AUDIO_FRAMES) {
+                                predictAudio([...mfccFrames]);
+                                mfccFrames = []; 
+                            }
+                        }
+                    }
+                });
+
+                mfccFrames = [];
+                meydaAnalyzer.start();
+
+                startAudioBtn.disabled = true;
+                stopAudioBtn.disabled = false;
+                audioStatus.innerText = "Merekam mic & menganalisa...";
+            } catch (err) {
+                audioStatus.innerText = "Akses mikrofon ditolak / error.";
+            }
+        }
+
+        function stopAudio() {
+            if (meydaAnalyzer) meydaAnalyzer.stop();
+            if (audioContext && audioContext.state !== 'closed') audioContext.close();
+            if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+
+            startAudioBtn.disabled = false;
+            stopAudioBtn.disabled = true;
+            audioStatus.innerText = "Audio dihentikan.";
+        }
+
+        async function predictAudio(frames) {
+            tf.tidy(() => {
+                let tensor = tf.tensor(frames);
+                const { mean, variance } = tf.moments(tensor);
+                let normalized = tensor.sub(mean).div(variance.sqrt().add(1e-9));
+                normalized = normalized.reshape([1, TARGET_AUDIO_FRAMES, 40, 1]);
+
+                const predictions = audioModel.predict(normalized).dataSync();
+                
+                // --- Logika Audio Kondisi B ---
+                // Cek kelas dengan probabilitas tertinggi
+                const sortedIndices = Array.from(predictions.keys()).sort((a,b) => predictions[b] - predictions[a]);
+                const topIdx = sortedIndices[0];
+                const topProb = predictions[topIdx];
+                const topClassName = audioClasses[topIdx] || "";
+                
+                if (topProb > 0.8 && emergencyAudioClasses.includes(topClassName.toLowerCase())) {
+                    console.log(`[Audio] Terdeteksi bahaya: ${topClassName} (${(topProb*100).toFixed(1)}%)`);
+                    lastAudioAlertTime = Date.now();
+                    checkFusionStatus();
+                }
+
+                displayResults(predictions, audioClasses, audioResultsDiv);
+            });
+        }
+
+        function handleDeviceMotion(event) {
+            if (!isRealSensorActive) return;
+            let ax = event.accelerationIncludingGravity?.x || 0;
+            let ay = event.accelerationIncludingGravity?.y || 0;
+            let az = event.accelerationIncludingGravity?.z || 0;
+            
+            let gx = event.rotationRate?.alpha || 0;
+            let gy = event.rotationRate?.beta || 0;
+            let gz = event.rotationRate?.gamma || 0;
+
+            feedSensorData([ax, ay, az, gx, gy, gz]);
+        }
+
+        function feedSensorData(row6) {
+            sensorQueue.push(row6);
+            updatePhoneAnimation(row6[0], row6[1], row6[2]);
+            if (sensorQueue.length >= TARGET_SENSOR_FRAMES) {
+                predictSensor([...sensorQueue]);
+                sensorQueue = sensorQueue.slice(64);
+            }
+        }
+
+        function updatePhoneAnimation(ax, ay, az) {
+            const phone = document.getElementById('phone3d');
+            const xVal = document.getElementById('xVal');
+            const yVal = document.getElementById('yVal');
+            const zVal = document.getElementById('zVal');
+            if (!phone) return;
+
+            // Update text di layar HP
+            xVal.innerText = `X: ${ax.toFixed(1)}`;
+            yVal.innerText = `Y: ${ay.toFixed(1)}`;
+            zVal.innerText = `Z: ${az.toFixed(1)}`;
+
+            // Hitung rotasi dari accelerometer
+            let magnitude = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
+            let normAx = ax / magnitude;
+            let normAy = ay / magnitude;
+            let normAz = az / magnitude;
+
+            let pitch = Math.asin(Math.max(-1, Math.min(1, -normAy))) * (180 / Math.PI); 
+            let roll = Math.atan2(normAx, normAz) * (180 / Math.PI);
+
+            // Terapkan rotasi
+            phone.style.transform = `rotateX(${pitch}deg) rotateY(${roll}deg)`;
+            
+            // Efek jatuh dan Logika Sensor Kondisi A (G-Force > 5G atau sekitar 49 m/s^2)
+            if (magnitude > 49) {
+                phone.style.boxShadow = "0 0 30px rgba(220, 53, 69, 0.8)";
+                
+                // Mencegah trigger berkali-kali dalam millisecond yang sama
+                const now = Date.now();
+                if (now - lastSensorAlertTime > 1000) {
+                    console.log(`[Sensor] Terdeteksi G-Force tinggi: ${(magnitude/9.8).toFixed(1)}G`);
+                    lastSensorAlertTime = now;
+                    checkFusionStatus();
+                }
+            } else {
+                phone.style.boxShadow = "0 10px 20px rgba(0,0,0,0.3)";
+            }
+        }
+
+        async function predictSensor(frames) {
+            tf.tidy(() => {
+                let tensor = tf.tensor(frames);
+                let normalized = tensor.sub(sensorScaler.mean).div(sensorScaler.std.add(1e-9));
+                normalized = normalized.reshape([1, TARGET_SENSOR_FRAMES, 6]);
+
+                const predictions = sensorModel.predict(normalized).dataSync();
+                displayResults(predictions, sensorClasses, sensorResultsDiv);
+            });
+        }
+
+        function toggleRealSensor() {
+            if (isRealSensorActive) {
+                isRealSensorActive = false;
+                window.removeEventListener('devicemotion', handleDeviceMotion);
+                startSensorBtn.innerText = "Monitor Sensor Nyata";
+                startSensorBtn.classList.replace('btn-red', 'btn-green');
+                sensorStatus.innerText = "Sensor nyata dihentikan.";
+            } else {
+                if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                    DeviceMotionEvent.requestPermission().then(response => {
+                        if (response == 'granted') {
+                            window.addEventListener('devicemotion', handleDeviceMotion);
+                            enableRealSensorUI();
+                        } else {
+                            sensorStatus.innerText = "Izin sensor ditolak Apple.";
+                        }
+                    }).catch(console.error);
+                } else {
+                    window.addEventListener('devicemotion', handleDeviceMotion);
+                    enableRealSensorUI();
+                }
+            }
+        }
+
+        function enableRealSensorUI() {
+            isRealSensorActive = true;
+            sensorQueue = [];
+            startSensorBtn.innerText = "Berhenti Monitor";
+            startSensorBtn.classList.replace('btn-green', 'btn-red');
+            sensorStatus.innerText = "Membaca data accelerometer & gyro dari HP...";
+        }
+
+        function simulateFall() {
+            sensorQueue = [];
+            let i = 0;
+            sensorStatus.innerText = "Memulai simulasi HP terjatuh...";
+            
+            function step() {
+                if (i >= TARGET_SENSOR_FRAMES) {
+                    sensorStatus.innerText = "Simulasi HP Terjatuh Selesai Dikirim!";
+                    return;
+                }
+                for(let j=0; j<4 && i<TARGET_SENSOR_FRAMES; j++, i++) {
+                    if (i > 50 && i < 70) {
+                        feedSensorData([
+                            (Math.random() - 0.5) * 40, 
+                            Math.random() * 50 + 20,    
+                            (Math.random() - 0.5) * 40, 
+                            (Math.random() - 0.5) * 10, 
+                            (Math.random() - 0.5) * 10, 
+                            (Math.random() - 0.5) * 10  
+                        ]);
+                    } else {
+                        feedSensorData([
+                            Math.random(), 9.8 + Math.random(), Math.random(),
+                            Math.random() * 0.1, Math.random() * 0.1, Math.random() * 0.1
+                        ]);
+                    }
+                }
+                requestAnimationFrame(step);
+            }
+            requestAnimationFrame(step);
+        }
+
+        function simulateNormal() {
+            sensorQueue = [];
+            let i = 0;
+            sensorStatus.innerText = "Memulai simulasi aktivitas normal...";
+
+            function step() {
+                if (i >= TARGET_SENSOR_FRAMES) {
+                    sensorStatus.innerText = "Simulasi Aktivitas Normal Dikirim.";
+                    return;
+                }
+                for(let j=0; j<4 && i<TARGET_SENSOR_FRAMES; j++, i++) {
+                    feedSensorData([
+                        Math.random(), 9.8 + Math.random(), Math.random(),
+                        Math.random() * 0.2, Math.random() * 0.2, Math.random() * 0.2
+                    ]);
+                }
+                requestAnimationFrame(step);
+            }
+            requestAnimationFrame(step);
+        }
+
+        function displayResults(probabilities, classes, domTarget) {
+            let topClassIdx = 0;
+            let htmlArr = [];
+            const sortedIndices = Array.from(probabilities.keys()).sort((a,b) => probabilities[b] - probabilities[a]);
+
+            sortedIndices.forEach((idx, i) => {
+                const prob = probabilities[idx];
+                const className = classes[idx] || `Unknown-${idx}`;
+                if (i === 0) topClassIdx = idx;
+                
+                htmlArr.push(`
+                    <div class="class-prob" style="${i === 0 ? 'background:#e2e3e5;font-weight:bold;' : ''}">
+                        <span>${className.toUpperCase()}</span>
+                        <span>${(prob * 100).toFixed(1)}%</span>
+                    </div>
+                `);
+            });
+
+            const topClassName = classes[topClassIdx];
+            domTarget.innerHTML = `
+                <div class="top-prediction">${topClassName.toUpperCase()}</div>
+                ${htmlArr.join('')}
+            `;
+        }
+
+        // --- FUNGSI FUSION LOGIC & WEBSOCKET ---
+        function checkFusionStatus() {
+            if (currentStatus === "DARURAT") return; // Jika sudah darurat, biarkan hitung mundur berjalan
+
+            const now = Date.now();
+            const timeSinceAudio = now - lastAudioAlertTime;
+            const timeSinceSensor = now - lastSensorAlertTime;
+            
+            // Window waktu berdekatan: 5 detik (5000 ms)
+            const isAudioActive = timeSinceAudio <= 5000 && lastAudioAlertTime > 0;
+            const isSensorActive = timeSinceSensor <= 5000 && lastSensorAlertTime > 0;
+
+            let newStatus = "AMAN";
+            let bgColor = "#d4edda";
+            let textColor = "#155724";
+
+            if (isAudioActive && isSensorActive) {
+                newStatus = "DARURAT";
+                bgColor = "#f8d7da";
+                textColor = "#721c24";
+                triggerEmergency();
+            } else if (isAudioActive || isSensorActive) {
+                newStatus = "WASPADA";
+                bgColor = "#fff3cd";
+                textColor = "#856404";
+            }
+
+            if (currentStatus !== "DARURAT" && currentStatus !== newStatus) {
+                currentStatus = newStatus;
+                globalStatus.innerHTML = `Status Fusion: <strong>${newStatus}</strong>`;
+                globalStatus.style.backgroundColor = bgColor;
+                globalStatus.style.color = textColor;
+                globalStatus.style.borderColor = textColor;
+            }
+        }
+
+        function triggerEmergency() {
+            currentStatus = "DARURAT";
+            globalStatus.innerHTML = `Status Fusion: <strong>DARURAT</strong>`;
+            globalStatus.style.backgroundColor = "#f8d7da";
+            globalStatus.style.color = "#721c24";
+            globalStatus.style.borderColor = "#721c24";
+
+            const overlay = document.getElementById('emergencyOverlay');
+            const countdownDisplay = document.getElementById('countdownDisplay');
+            overlay.classList.add('active');
+            
+            countdownValue = 15;
+            countdownDisplay.innerText = countdownValue;
+            
+            if (emergencyTimer) clearInterval(emergencyTimer);
+            
+            emergencyTimer = setInterval(() => {
+                countdownValue--;
+                countdownDisplay.innerText = countdownValue;
+                
+                if (countdownValue <= 0) {
+                    clearInterval(emergencyTimer);
+                    sendWebSocketAlert();
+                }
+            }, 1000);
+        }
+
+        function cancelEmergency() {
+            if (emergencyTimer) clearInterval(emergencyTimer);
+            const overlay = document.getElementById('emergencyOverlay');
+            overlay.classList.remove('active');
+            
+            // Reset state agar tidak langsung trigger kembali
+            lastAudioAlertTime = 0;
+            lastSensorAlertTime = 0;
+            currentStatus = "AMAN";
+            
+            globalStatus.innerHTML = `Status Fusion: <strong>AMAN</strong>`;
+            globalStatus.style.backgroundColor = "#d4edda";
+            globalStatus.style.color = "#155724";
+            globalStatus.style.borderColor = "transparent";
+            
+            console.log("Status Darurat dibatalkan oleh pekerja.");
+        }
+
+        function sendWebSocketAlert() {
+            console.log("⏱ Waktu habis! Mengirim peringatan via WebSocket...");
+            const overlay = document.getElementById('emergencyOverlay');
+            overlay.innerHTML = `
+                <h1>🚨 PERINGATAN TERKIRIM 🚨</h1>
+                <p>Bantuan medis dan operasional sedang dalam perjalanan ke lokasi Anda.</p>
+                <button onclick="location.reload()" class="btn-cancel" style="margin-top:40px; font-size:20px; color: #0d6efd;">Tutup & Muat Ulang</button>
+            `;
+            
+            // Simulasi WebSocket Connection & Send
+            try {
+                if (!wsMock || wsMock.readyState !== WebSocket.OPEN) {
+                    console.log("[WebSocket] Menghubungkan ke wss://admin-dashboard.local/ws");
+                    setTimeout(() => {
+                        console.log("[WebSocket] Mengirim Payload:");
+                        console.table({
+                            type: 'EMERGENCY_ALERT',
+                            location: 'Pekerja Zona 1',
+                            timestamp: new Date().toISOString(),
+                            sensor_data: 'G-Force > 5G',
+                            audio_data: 'Kecelakaan/Suara Tinggi terdeteksi'
+                        });
+                    }, 500);
+                }
+            } catch (e) {
+                console.error("Gagal mengirim socket:", e);
+            }
+        }
+
+        startAudioBtn.addEventListener('click', startAudio);
+        stopAudioBtn.addEventListener('click', stopAudio);
+        startSensorBtn.addEventListener('click', toggleRealSensor);
+        simFallBtn.addEventListener('click', simulateFall);
+        simNormalBtn.addEventListener('click', simulateNormal);
+        document.getElementById('cancelEmergencyBtn').addEventListener('click', cancelEmergency);
+        
+        window.addEventListener('load', loadModels);
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Classification - Deteksi Kecelakaan</title>
+    
+    <!-- Load TensorFlow.js -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <!-- Load Meyda.js for MFCC Extraction -->
+    <script src="https://unpkg.com/meyda/dist/web/meyda.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 600px;
+            margin: 40px auto;
+            text-align: center;
+            background-color: #f8f9fa;
+        }
+        h1 {
+            color: #343a40;
+        }
+        button {
+            padding: 12px 24px;
+            font-size: 16px;
+            margin: 10px;
+            cursor: pointer;
+            border: none;
+            border-radius: 6px;
+            color: white;
+            font-weight: bold;
+            transition: opacity 0.2s;
+        }
+        button:disabled {
+            background-color: #6c757d !important;
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+        #startBtn { background-color: #28a745; }
+        #stopBtn { background-color: #dc3545; }
+        
+        #status {
+            margin-top: 20px;
+            font-weight: 600;
+            color: #495057;
+            padding: 10px;
+            background: #e9ecef;
+            border-radius: 4px;
+        }
+        #results {
+            margin-top: 20px;
+            text-align: left;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .class-prob {
+            display: flex;
+            justify-content: space-between;
+            margin: 8px 0;
+            padding: 8px 12px;
+            background: #f1f3f5;
+            border-radius: 4px;
+        }
+        .top-prediction {
+            color: #d63384;
+            font-size: 22px;
+            font-weight: bold;
+            margin-bottom: 20px;
+            text-align: center;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #dee2e6;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Deteksi Kecelakaan Kerja</h1>
+    <p>Gunakan mic laptop untuk mengetes audio secara real-time</p>
+    
+    <div>
+        <button id="startBtn" disabled>Loading Model...</button>
+        <button id="stopBtn" disabled>Stop</button>
+    </div>
+
+    <div id="status">Menginisialisasi framework...</div>
+    <div id="results"></div>
+
+    <script>
+        let model;
+        let classNames = [];
+        let audioContext;
+        let meydaAnalyzer;
+        let mediaStream;
+        let mfccFrames = [];
+
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const statusDiv = document.getElementById('status');
+        const resultsDiv = document.getElementById('results');
+
+        // Target sample frames for ~2.5 seconds (depends on bufferSize and sr)
+        // With sr=22050 and frame_hop=512 -> ~108 frames is 2.5s
+        const TARGET_FRAMES = 108; 
+
+        async function loadAssets() {
+            try {
+                statusDiv.innerText = "Loading Model TFJS...";
+                model = await tf.loadLayersModel('./tfjs_model_output/model.json');
+                
+                statusDiv.innerText = "Loading Classes...";
+                const response = await fetch('./model_kecelakaan.classes.json');
+                classNames = await response.json();
+
+                statusDiv.innerText = "Model & Classes loaded! Ready to record.";
+                startBtn.disabled = false;
+                startBtn.innerText = "Start Mic";
+            } catch (err) {
+                console.error(err);
+                statusDiv.innerText = `Error: ${err.message}`;
+            }
+        }
+
+        async function startRecording() {
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                
+                // Gunakan 22050 Hz agar sama dengan librosa Python
+                audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                    sampleRate: 22050
+                });
+
+                const source = audioContext.createMediaStreamSource(mediaStream);
+
+                meydaAnalyzer = Meyda.createMeydaAnalyzer({
+                    audioContext: audioContext,
+                    source: source,
+                    bufferSize: 512,
+                    featureExtractors: ['mfcc'],
+                    numberOfMFCCCoefficients: 40,
+                    callback: processAudioFeatures
+                });
+
+                mfccFrames = [];
+                meydaAnalyzer.start();
+
+                startBtn.disabled = true;
+                stopBtn.disabled = false;
+                statusDiv.innerText = "Merekam mic & menganalisa...";
+
+            } catch (err) {
+                console.error("Mic error:", err);
+                statusDiv.innerText = "Akses mikrofon ditolak / tidak ditemukan.";
+            }
+        }
+
+        function stopRecording() {
+            if (meydaAnalyzer) meydaAnalyzer.stop();
+            if (audioContext && audioContext.state !== 'closed') audioContext.close();
+            if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            statusDiv.innerText = "Recording dihentikan.";
+        }
+
+        function processAudioFeatures(features) {
+            if (features && features.mfcc) {
+                mfccFrames.push(features.mfcc);
+
+                if (mfccFrames.length === TARGET_FRAMES) {
+                    runPrediction([...mfccFrames]);
+                    mfccFrames = []; 
+                }
+            }
+        }
+
+        async function runPrediction(frames) {
+            tf.tidy(() => {
+                // Konversi 108 frame x 40 mfcc ke Tensor Numpy Equivalent
+                let tensor = tf.tensor(frames);
+
+                // Standard Scaler: (X - mean) / std (Sesuai train_audio_model.py)
+                const { mean, variance } = tf.moments(tensor);
+                const std = variance.sqrt();
+                const epsilon = tf.scalar(1e-9);
+                let normalized = tensor.sub(mean).div(std.add(epsilon));
+
+                // Reshape menjadi input model: (batch=1, frames=108, mfcc=40, channel=1)
+                normalized = normalized.reshape([1, TARGET_FRAMES, 40, 1]);
+
+                // Inferensi
+                const predictions = model.predict(normalized);
+                displayResults(predictions.dataSync());
+            });
+        }
+
+        function displayResults(probabilities) {
+            let topClassIdx = 0;
+            let topProb = probabilities[0];
+            let htmlArr = [];
+
+            // Urutkan index berdasarkan probabilitas
+            const sortedIndices = Array.from(probabilities.keys()).sort((a,b) => probabilities[b] - probabilities[a]);
+
+            sortedIndices.forEach(idx => {
+                const prob = probabilities[idx];
+                const className = classNames[idx] || `Unknown-${idx}`;
+                if (idx === sortedIndices[0]) {
+                    topProb = prob;
+                    topClassIdx = idx;
+                }
+                htmlArr.push(`
+                    <div class="class-prob" style="${idx === sortedIndices[0] ? 'background:#e2e3e5;font-weight:bold;' : ''}">
+                        <span>${className.toUpperCase()}</span>
+                        <span>${(prob * 100).toFixed(1)}%</span>
+                    </div>
+                `);
+            });
+
+            const topClassName = classNames[topClassIdx];
+            resultsDiv.innerHTML = `
+                <div class="top-prediction">Deteksi: ${topClassName.toUpperCase()} <br><small style="font-size:14px;color:#6c757d">Tingkat keyakinan: ${(topProb * 100).toFixed(1)}%</small></div>
+                ${htmlArr.join('')}
+            `;
+        }
+
+        startBtn.addEventListener('click', startRecording);
+        stopBtn.addEventListener('click', stopRecording);
+        window.addEventListener('load', loadAssets);
+    </script>
+</body>
+</html>
